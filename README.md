@@ -319,7 +319,14 @@ worker's console messages (`fixtures::RDP_WORKER_RESOURCES_CONSOLE_MESSAGE`,
 `RDP_SERVICE_WORKER_RESOURCES_CONSOLE_MESSAGE`, and the targets' forms
 `RDP_WORKER_TARGET_AVAILABLE`, `RDP_SERVICE_WORKER_TARGET_AVAILABLE`, are
 captured from Firefox 160). A worker's thread answers `resume` from its own
-target.
+target. Evaluations (for `bidi-lite` 0.1.8's `evaluate_on_object`,
+`evaluate_with` and `RdpClient::text_of`): `respond_to_evaluations()` answers
+every console's `evaluateJSAsync` with what a closure returns for the request
+(e.g. an object grip, then the JSON text of the object its
+`selectedObjectActor` names, or an `exception`); as Firefox 161 does, a string
+of 10 000 UTF-16 code units or more comes as a `longString` grip whose actor
+answers `substring` (`fixtures::RDP_EVALUATION_RESULT_LONG_STRING` and
+`RDP_EVALUATION_RESULT_NO_SELF` are captured).
 
 The `fake_firefox_helper` binary (same feature) stands in for Firefox in
 launch tests: point `firefox_path` at it and pick a behaviour with the

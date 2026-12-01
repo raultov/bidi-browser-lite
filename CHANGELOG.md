@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `test-support`: `MockRdp::respond_to_evaluations()` scripts the answers to
+  every console's `evaluateJSAsync` (raultov/bidi-lite#3): a closure from the
+  request (`text`, `selectedObjectActor`, `frameActor`, `to`...) to the fields
+  of its `evaluationResult`, such as `{"result": grip}` or `{"exception": grip,
+  "exceptionMessage": ..}`, so a read in two steps (an object grip, then its
+  JSON text) can be tested. As Firefox 161 does, `hasException` follows
+  `exception`, a missing `result` is `{"type": "undefined"}`, and a string of
+  10 000 UTF-16 code units or more comes as a `longString` grip whose actor
+  answers `substring`. Without it, evaluations answer the captured result, as
+  before.
+- `test-support`: real Firefox 161 fixtures, public:
+  `fixtures::RDP_EVALUATION_RESULT_LONG_STRING` (`JSON.stringify(_self)`
+  answered as a `longString`) and `RDP_EVALUATION_RESULT_NO_SELF` (the
+  `ReferenceError` of a `selectedObjectActor` the console does not hold).
+
+### Changed
+- Dependencies: requires `bidi-lite` 0.1.8 (`TargetThread::evaluate_on_object`
+  binds a grip's object as `_self`, `TargetThread::evaluate_with` takes any
+  `evaluateJSAsync` parameters, `RdpClient::text_of` reads a string grip
+  whole).
+
 ## [0.1.8] - 2026-11-26
 
 ### Added

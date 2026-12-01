@@ -55,6 +55,55 @@ struct MockWorker {
     source_actor: String,
 }
 
+/// What scripted evaluations answer, from the request (see
+/// [`MockRdp::respond_to_evaluations`]).
+type Evaluator = Box<dyn Fn(&Value) -> Value + Send + Sync>;
+
+/// From this many UTF-16 code units a string comes as a `longString` grip
+/// (Firefox 161, measured).
+const LONG_STRING_LENGTH: usize = 10_000;
+/// How many UTF-16 code units of a `longString` its grip carries as `initial`.
+const LONG_STRING_INITIAL: usize = 1_000;
+
+/// Scripted evaluations, and the `longString` actors the mock answers
+/// `substring` for: the captured big source's, and those scripted results
+/// gave.
+struct Evaluations {
+    evaluator: Option<Evaluator>,
+    /// Each `longString` actor's UTF-16 text.
+    long_strings: HashMap<String, Vec<u16>>,
+}
+
+impl Evaluations {
+    fn new() -> Self {
+        let source = string_at(fx::RDP_SOURCE_LONG_STRING, &["source", "actor"]);
+        let text = "function hugeScript() { return 42; }"
+            .encode_utf16()
+            .collect();
+        Self {
+            evaluator: None,
+            long_strings: HashMap::from([(source, text)]),
+        }
+    }
+
+    /// A `longString` grip of `text`, shaped like the captured one, whose
+    /// actor answers `substring`.
+    fn long_string(&mut self, text: &str) -> Value {
+        let actor = format!(
+            "server1.conn1.watcher2.process7//longstractor{}",
+            self.long_strings.len() + 1
+        );
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let initial = &units[..units.len().min(LONG_STRING_INITIAL)];
+        let mut grip = load(fx::RDP_EVALUATION_RESULT_LONG_STRING)["result"].take();
+        grip["actor"] = Value::from(actor.as_str());
+        grip["length"] = Value::from(units.len());
+        grip["initial"] = Value::from(String::from_utf16_lossy(initial));
+        self.long_strings.insert(actor, units);
+        grip
+    }
+}
+
 /// The worker `targetType` `target_type` names, if it names one.
 fn worker_kind(target_type: Option<&str>) -> Option<&'static str> {
     match target_type {
@@ -74,7 +123,6 @@ struct State {
     thread_config_actor: String,
     tab_descriptor_actor: String,
     source_actor: String,
-    long_string_actor: String,
     breakpoints: Vec<Value>,
     watched_resources: HashSet<String>,
     current_line: u32,
@@ -93,6 +141,7 @@ struct State {
     workers: Vec<MockWorker>,
     worker_count: usize,
     watched_workers: HashSet<&'static str>,
+    evaluations: Evaluations,
 }
 
 impl State {
@@ -111,7 +160,6 @@ impl State {
             thread_config_actor: "server1.conn1.thread-configuration5".to_string(),
             tab_descriptor_actor: "server1.conn1.tabDescriptor1".to_string(),
             source_actor: "server1.conn1.watcher2.process7//source18".to_string(),
-            long_string_actor: "server1.conn0.longString2".to_string(),
             breakpoints: Vec::new(),
             watched_resources: HashSet::new(),
             current_line: 7,
@@ -136,6 +184,7 @@ impl State {
             workers: Vec::new(),
             worker_count: 0,
             watched_workers: HashSet::new(),
+            evaluations: Evaluations::new(),
         }
     }
 
@@ -575,6 +624,25 @@ impl MockRdp {
         actor
     }
 
+    /// Answers the evaluations of every target's console (`evaluateJSAsync`)
+    /// with what `evaluator` returns for the request (the whole packet: `to`,
+    /// `text`, `frameActor`, `selectedObjectActor`...): fields of its
+    /// `evaluationResult`, e.g. `{"result": grip}` or `{"exception": grip,
+    /// "exceptionMessage": "..."}`, laid over the captured one.
+    ///
+    /// As Firefox 161 does, `hasException` follows `exception`, a missing
+    /// `result` is `{"type": "undefined"}`, and a string `result` of 10 000
+    /// UTF-16 code units or more comes as a `longString` grip (its first
+    /// 1 000 as `initial`) whose actor answers `substring`. Without it, every
+    /// evaluation answers the captured result. `evaluator` runs while the
+    /// mock is locked: it must not call the mock.
+    pub fn respond_to_evaluations<F>(&self, evaluator: F)
+    where
+        F: Fn(&Value) -> Value + Send + Sync + 'static,
+    {
+        self.shared.lock().evaluations.evaluator = Some(Box::new(evaluator));
+    }
+
     /// Sends `packet` right before the reply to the next request of
     /// `request_type`, e.g. a `forwardingCancelled` from `root` racing a
     /// `listTabs` reply.
@@ -819,14 +887,14 @@ fn route_request(
     if to == state.thread_config_actor {
         return (Some(json!({ "from": to })), Vec::new());
     }
-    if to == state.source_actor || to.contains("source") {
-        return (Some(handle_source(state, to, kind, packet)), Vec::new());
-    }
-    if to == state.long_string_actor {
+    if let Some(units) = state.evaluations.long_strings.get(to) {
         return (
-            Some(json!({ "from": to, "substring": "function hugeScript() { return 42; }" })),
+            Some(handle_long_string(to, kind, units, packet)),
             Vec::new(),
         );
+    }
+    if to == state.source_actor || to.contains("source") {
+        return (Some(handle_source(state, to, kind, packet)), Vec::new());
     }
     if to == state.target.thread_actor || to.contains("thread") {
         return handle_thread(state, to, kind, packet);
@@ -1112,7 +1180,7 @@ fn handle_resume(state: &mut State, to: &str, packet: &Value) -> (Option<Value>,
 }
 
 fn handle_console(
-    state: &State,
+    state: &mut State,
     to: &str,
     kind: &str,
     packet: &Value,
@@ -1128,10 +1196,60 @@ fn handle_console(
         if let Some(text) = packet.get("text").and_then(Value::as_str) {
             notif["input"] = Value::from(text);
         }
+        let evaluator = state.evaluations.evaluator.as_ref();
+        if let Some(answer) = evaluator.map(|evaluate| evaluate(packet)) {
+            script_result(&mut state.evaluations, &mut notif, answer);
+        }
         (Some(reply), vec![notif])
     } else {
         (Some(json!({ "from": to })), Vec::new())
     }
+}
+
+/// Lays the scripted `answer` over the `evaluationResult` `notif`, shaped as
+/// Firefox shapes one.
+fn script_result(evaluations: &mut Evaluations, notif: &mut Value, answer: Value) {
+    let Value::Object(fields) = answer else {
+        return;
+    };
+    let says_thrown = fields.contains_key("hasException");
+    if let Some(result) = notif.as_object_mut() {
+        result.remove("result");
+        result.extend(fields);
+    }
+    if !says_thrown {
+        notif["hasException"] = Value::from(notif.get("exception").is_some_and(|e| !e.is_null()));
+    }
+    let long = match notif.get("result") {
+        None => {
+            notif["result"] = json!({ "type": "undefined" });
+            None
+        }
+        Some(Value::String(text)) if text.encode_utf16().count() >= LONG_STRING_LENGTH => {
+            Some(text.clone())
+        }
+        Some(_) => None,
+    };
+    if let Some(text) = long {
+        notif["result"] = evaluations.long_string(&text);
+    }
+}
+
+/// A `longString` actor's `substring {start, end}`: the UTF-16 code units
+/// between them.
+fn handle_long_string(to: &str, kind: &str, units: &[u16], packet: &Value) -> Value {
+    if kind != "substring" {
+        return json!({ "from": to });
+    }
+    let at = |key: &str| {
+        let index = packet[key].as_u64().unwrap_or(0);
+        usize::try_from(index)
+            .unwrap_or(usize::MAX)
+            .min(units.len())
+    };
+    let end = at("end");
+    let start = at("start").min(end);
+    json!({ "from": to, "substring": String::from_utf16_lossy(&units[start..end]) })
 }
 
 #[cfg(test)]
@@ -2042,5 +2160,119 @@ mod tests {
         // Then neither is announced
         let quiet = tokio::time::timeout(Duration::from_millis(300), forms.next()).await;
         assert!(quiet.is_err(), "{quiet:?}");
+    }
+
+    /// An object grip of the page, as an evaluation answers it.
+    fn object_grip(actor: &str) -> Value {
+        let mut grip = load(fx::RDP_EVALUATION_RESULT_NO_SELF)["exception"].take();
+        grip["actor"] = Value::from(actor);
+        grip["class"] = Value::from("Object");
+        grip
+    }
+
+    /// The first evaluation answers an object grip, the second its JSON
+    /// text: what reading a value whole takes.
+    fn reading(request: &Value) -> Value {
+        match request["selectedObjectActor"].as_str() {
+            Some(actor) => json!({ "result": format!("{{\"of\":\"{actor}\"}}") }),
+            None => json!({ "result": object_grip("server1.conn1.watcher2.process7//obj57") }),
+        }
+    }
+
+    /// MCK-49: Scripted evaluations answer from their parameters: an object
+    /// grip, then the JSON text of the object bound as `_self`.
+    #[tokio::test]
+    async fn scripted_evaluations_answer_from_their_parameters() {
+        // Given a mock scripted to answer a grip, then the JSON of its object
+        let mock = MockRdp::start().await.unwrap();
+        mock.respond_to_evaluations(reading);
+        let client = connected(&mock).await;
+        let thread = Debugger::attach_selected(&client).await.unwrap().thread();
+
+        // When a paused frame's value is taken, then its object read
+        let grip = thread.evaluate_on_frame("frame5", "order").await.unwrap();
+        let actor = grip.result["actor"].as_str().unwrap();
+        let json = thread
+            .evaluate_on_object(actor, "JSON.stringify(_self)")
+            .await
+            .unwrap();
+
+        // Then each answer is the scripted one, with nothing thrown
+        assert_eq!(grip.result["type"], "object");
+        assert_eq!(
+            json.result,
+            "{\"of\":\"server1.conn1.watcher2.process7//obj57\"}"
+        );
+        assert!(json.exception.is_none());
+        assert_eq!(json.raw["hasException"], false);
+        // And the evaluation's input is the text sent
+        assert_eq!(json.raw["input"], "JSON.stringify(_self)");
+    }
+
+    /// MCK-50: A scripted string of 10 000 UTF-16 code units or more comes as
+    /// a `longString` grip, as Firefox sends it, and its actor answers
+    /// `substring`; a shorter one comes whole.
+    #[tokio::test]
+    async fn a_long_scripted_string_is_a_long_string_read_whole() {
+        // Given a mock scripted to answer strings of the length asked
+        let mock = MockRdp::start().await.unwrap();
+        mock.respond_to_evaluations(|request| {
+            let length = request["text"].as_str().unwrap_or_default().len();
+            json!({ "result": "é".repeat(length) })
+        });
+        let client = connected(&mock).await;
+        let thread = Debugger::attach_selected(&client).await.unwrap().thread();
+
+        // When strings of 9 999 and 10 000 code units are evaluated
+        let short = thread.evaluate(&"s".repeat(9_999)).await.unwrap();
+        let long = thread.evaluate(&"s".repeat(10_000)).await.unwrap();
+
+        // Then the short one comes whole
+        assert_eq!(short.result.as_str().map(str::len), Some(9_999 * 2));
+        // And the long one as a longString grip of its length and first 1 000 units
+        assert_eq!(long.result["type"], "longString");
+        assert_eq!(long.result["length"], 10_000);
+        let initial = long.result["initial"].as_str().unwrap();
+        assert_eq!(initial.chars().count(), 1_000);
+        // And its actor gives it whole
+        let text = client.text_of(&long.result).await.unwrap();
+        assert_eq!(text, Some("é".repeat(10_000)));
+        let asked = mock.requests_to(long.result["actor"].as_str().unwrap());
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].request_type, "substring");
+        assert_eq!(
+            (&asked[0].params["start"], &asked[0].params["end"]),
+            (&json!(0), &json!(10_000))
+        );
+    }
+
+    /// MCK-51: A scripted exception is reported as Firefox reports one:
+    /// `hasException`, and `result` undefined.
+    #[tokio::test]
+    async fn a_scripted_exception_is_reported_as_firefox_does() {
+        // Given a mock scripted to throw as Firefox does for an object its console does not hold
+        let mock = MockRdp::start().await.unwrap();
+        mock.respond_to_evaluations(|_| {
+            let mut thrown = load(fx::RDP_EVALUATION_RESULT_NO_SELF);
+            json!({
+                "exception": thrown["exception"].take(),
+                "exceptionMessage": thrown["exceptionMessage"].take(),
+            })
+        });
+        let client = connected(&mock).await;
+        let thread = Debugger::attach_selected(&client).await.unwrap().thread();
+
+        // When an expression is evaluated on an unknown object
+        let evaluation = thread
+            .evaluate_on_object("obj999", "JSON.stringify(_self)")
+            .await
+            .unwrap();
+
+        // Then the evaluation threw, as Firefox reports it
+        assert_eq!(evaluation.exception.unwrap()["class"], "ReferenceError");
+        assert_eq!(evaluation.raw["hasException"], true);
+        assert_eq!(evaluation.result, json!({ "type": "undefined" }));
+        let message = &evaluation.raw["exceptionMessage"];
+        assert_eq!(message, "ReferenceError: _self is not defined");
     }
 }

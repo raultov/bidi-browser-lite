@@ -46,6 +46,16 @@ The tab's watcher asked to `watchTargets` with `targetType: "service_worker"` or
 - `rdp/service_worker_resources_console_message.json`: two `console-message` resources from that
   service worker's target (`console.warn`, `console.error` with its `stacktrace`).
 
+## Captured from Firefox 161.0 on Ubuntu 24.04 (copied from `bidi-lite` 0.1.8)
+
+From the tab's console actor, not paused (`bidi-lite`'s `tests/fixtures/rdp/evaluation-result-*.json`):
+- `rdp/evaluation_result_long_string.json`: `evaluationResult` of `evaluateJSAsync {text:
+  "JSON.stringify(_self)", selectedObjectActor}` on an object holding 30 000 characters: a `longString`
+  grip (`actor`, `length` 30 014, its first 1 000 characters as `initial`).
+- `rdp/evaluation_result_no_self.json`: the same evaluation with a `selectedObjectActor` the console does
+  not hold: `ReferenceError: _self is not defined` (`exception`, `exceptionMessage`, `hasException: true`,
+  `result: {type: "undefined"}`).
+
 ## Hand-made fixtures (`*.handmade.json`)
 
 - `rdp/source_long_string.json`: synthetic `longString` grip.

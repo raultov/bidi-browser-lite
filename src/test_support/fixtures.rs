@@ -114,9 +114,23 @@ pub const RDP_SERVICE_WORKER_TARGET_AVAILABLE: &str =
 pub const RDP_SERVICE_WORKER_RESOURCES_CONSOLE_MESSAGE: &str =
     include_str!("fixtures/rdp/service_worker_resources_console_message.json");
 
+/// Captured `evaluationResult` of `evaluateJSAsync {text:
+/// "JSON.stringify(_self)", selectedObjectActor}` on an object holding a
+/// string of 30 000 characters (Firefox 161): its `result` is a `longString`
+/// grip (`actor`, `length` 30 014, its first 1 000 characters as `initial`).
+pub const RDP_EVALUATION_RESULT_LONG_STRING: &str =
+    include_str!("fixtures/rdp/evaluation_result_long_string.json");
+
+/// Captured `evaluationResult` of the same evaluation with a
+/// `selectedObjectActor` the console does not hold (Firefox 161): `_self` is
+/// not bound, so it throws a `ReferenceError` (`exception`,
+/// `exceptionMessage`, `hasException: true`, `result: {type: "undefined"}`).
+pub const RDP_EVALUATION_RESULT_NO_SELF: &str =
+    include_str!("fixtures/rdp/evaluation_result_no_self.json");
+
 /// Every embedded fixture, for the parse test.
 #[cfg(test)]
-pub(crate) const ALL: [&str; 48] = [
+pub(crate) const ALL: [&str; 50] = [
     SESSION_STATUS_READY,
     SESSION_STATUS_BUSY,
     SESSION_NEW,
@@ -165,6 +179,8 @@ pub(crate) const ALL: [&str; 48] = [
     RDP_WORKER_RESOURCES_CONSOLE_MESSAGE,
     RDP_SERVICE_WORKER_TARGET_AVAILABLE,
     RDP_SERVICE_WORKER_RESOURCES_CONSOLE_MESSAGE,
+    RDP_EVALUATION_RESULT_LONG_STRING,
+    RDP_EVALUATION_RESULT_NO_SELF,
 ];
 
 /// Parses a fixture. They are compile-time constants checked by a unit test,
