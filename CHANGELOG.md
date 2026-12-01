@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-01
+
 ### Added
 - `test-support`: `MockRdp::respond_to_evaluations()` scripts the answers to
   every console's `evaluateJSAsync` (raultov/bidi-lite#3): a closure from the
