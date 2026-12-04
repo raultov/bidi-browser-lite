@@ -31,9 +31,9 @@ dependencies = [
 
 [[package]]
 name = "bidi-lite"
-version = "0.1.8"
+version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbd7e936903310ece417b4163ff6a0b172061e660955030aac6f916904ddbece"
+checksum = "2293394a0ead48ddacbfdc89c38cc4efb0a49b6148bc429422b147ff535d0522"
 dependencies = [
  "futures-util",
  "oneshot",

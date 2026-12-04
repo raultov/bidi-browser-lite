@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Adopted `bidi-lite` 0.1.9: a message holding a lone UTF-16 surrogate escape
+  (a page's string with half of a pair, returned, thrown or logged) is read
+  with U+FFFD in its place, on the BiDi and the RDP connection, instead of
+  being dropped (its command waited for the timeout, an event was lost;
+  raultov/browser-control-mcp#262).
+
 ## [0.1.9] - 2026-12-01
 
 ### Added
