@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-04
+
 ### Changed
 - Adopted `bidi-lite` 0.1.9: a message holding a lone UTF-16 surrogate escape
   (a page's string with half of a pair, returned, thrown or logged) is read
