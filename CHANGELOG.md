@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Adopted `bidi-lite` 0.1.10 (raultov/bidi-lite#4):
+  - A message nested 128 to 320 levels of JSON deep is read, on the BiDi and the
+    RDP connection, instead of being dropped: an array 63 levels deep was enough
+    to lose the reply to `script.evaluate` or a `log.entryAdded`.
+  - A command or an RDP request whose reply still cannot be parsed fails at once
+    with the new `BidiError::UnreadableReply { method, source }`, which was
+    `BidiError::Timeout`, and its RDP actor takes the next request: it stayed
+    blocked for the rest of the connection.
+
 ## [0.1.10] - 2026-12-04
 
 ### Changed
