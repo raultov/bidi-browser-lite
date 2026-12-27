@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-27
+
 ### Changed
 - Adopted `bidi-lite` 0.1.10 (raultov/bidi-lite#4):
   - A message nested 128 to 320 levels of JSON deep is read, on the BiDi and the
